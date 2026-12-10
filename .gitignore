@@ -2,3 +2,5 @@
 /.env
 /bin
 /build.ps1
+/parsed-products
+/deploy
