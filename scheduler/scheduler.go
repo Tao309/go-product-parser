@@ -13,7 +13,7 @@ import (
 	"github.com/Tao309/go-product-parser/app"
 	"github.com/Tao309/go-product-parser/files"
 	"github.com/Tao309/go-product-parser/models"
-	"github.com/Tao309/go-product-parser/process"
+	"github.com/Tao309/go-product-parser/parsedfile"
 )
 
 const (
@@ -64,33 +64,36 @@ func Start(ctx context.Context, application *app.App) error {
 }
 
 func runProcess(ctx context.Context, application *app.App) error {
-	processService := process.NewService(ctx, application.DB)
+	//processService := process.NewService(ctx, application.DB)
 
-	exists, err := processService.IsPendingOrProcessing()
+	//exists, err := processService.IsPendingOrProcessing()
+	//
+	//if err != nil {
+	//	return err
+	//}
 
-	if err != nil {
-		return err
-	}
+	//if exists == true {
+	//	return errors.New("process is already processing")
+	//}
 
-	if exists == true {
-		return errors.New("process is already processing")
-	}
+	//err := processService.StartProcessing()
+	//defer func() {
+	//	if err = processService.Complete(); err != nil {
+	//		log.Println("Error while process completing:", err)
+	//
+	//		err = processService.Fail(err.Error())
+	//		if err != nil {
+	//			log.Println("Error while process fail:", err)
+	//		}
+	//	}
+	//}()
+	//
+	//if err != nil {
+	//	return err
+	//}
 
-	err = processService.StartProcessing()
-	defer func() {
-		if err = processService.Complete(); err != nil {
-			log.Println("Error while process completing:", err)
-
-			err = processService.Fail(err.Error())
-			if err != nil {
-				log.Println("Error while process fail:", err)
-			}
-		}
-	}()
-
-	if err != nil {
-		return err
-	}
+	storages := parsedfile.InitStorages(application)
+	defer storages.Done()
 
 	parsedFileCh := make(chan models.ParsedFile)
 	var wg sync.WaitGroup
@@ -102,12 +105,13 @@ func runProcess(ctx context.Context, application *app.App) error {
 			defer wg.Done()
 
 			for parsedFile := range parsedFileCh {
-				fmt.Println("Receive ParsedFile", parsedFile)
+				//fmt.Println("add parsedFile to storage", parsedFile)
+				storages.AddProducts(parsedFile.Shop, parsedFile.Products)
 			}
 		}()
 	}
 
-	err = files.ScanFolder(parsedFileCh)
+	err := files.ScanFolder(parsedFileCh)
 	if err != nil {
 		close(parsedFileCh)
 		wg.Wait()
@@ -117,6 +121,8 @@ func runProcess(ctx context.Context, application *app.App) error {
 	close(parsedFileCh)
 	wg.Wait()
 
-	log.Println("Process completed")
+	//fmt.Println("ozon", len(storages.Shops["ozon"].Storage))           // 105 // 1183
+	//fmt.Println("libhammer", len(storages.Shops["libhammer"].Storage)) // 59 // 59
+
 	return nil
 }
