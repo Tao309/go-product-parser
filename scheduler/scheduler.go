@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/Tao309/go-product-parser/app"
-	"github.com/Tao309/go-product-parser/models"
+	"github.com/Tao309/go-product-parser/process"
 )
 
 const (
@@ -61,11 +61,34 @@ func Start(ctx context.Context, application *app.App) error {
 }
 
 func runProcess(ctx context.Context, application *app.App) error {
-	fmt.Println("run process ...")
+	processService := process.NewService(ctx, application.DB)
 
+	exists, err := processService.IsPendingOrProcessing()
+
+	if err != nil {
+		return err
+	}
+
+	if exists == true {
+		return errors.New("process is already processing")
+	}
+
+	err = processService.StartProcessing()
+	defer func() {
+		if err = processService.Complete(); err != nil {
+			log.Println("Error while process completing:", err)
+
+			err = processService.Fail(err.Error())
+			if err != nil {
+				log.Println("Error while process fail:", err)
+			}
+		}
+	}()
+
+	if err != nil {
+		return err
+	}
+
+	fmt.Println("process completed")
 	return nil
-}
-
-func shopLog(shop *models.Shop, message string, args ...any) {
-	log.Printf("["+shop.Code+"] "+message, args...)
 }
