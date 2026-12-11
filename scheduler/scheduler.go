@@ -93,6 +93,7 @@ func runProcess(ctx context.Context, application *app.App) error {
 	//}
 
 	storages := parsedfile.InitStorages(application)
+	storages.StartWorkers()
 	defer storages.Done()
 
 	parsedFileCh := make(chan models.ParsedFile)
@@ -105,7 +106,6 @@ func runProcess(ctx context.Context, application *app.App) error {
 			defer wg.Done()
 
 			for parsedFile := range parsedFileCh {
-				//fmt.Println("add parsedFile to storage", parsedFile)
 				storages.AddProducts(parsedFile.Shop, parsedFile.Products)
 			}
 		}()
@@ -120,9 +120,6 @@ func runProcess(ctx context.Context, application *app.App) error {
 
 	close(parsedFileCh)
 	wg.Wait()
-
-	//fmt.Println("ozon", len(storages.Shops["ozon"].Storage))           // 105 // 1183
-	//fmt.Println("libhammer", len(storages.Shops["libhammer"].Storage)) // 59 // 59
 
 	return nil
 }

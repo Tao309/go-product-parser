@@ -2,6 +2,7 @@ package parsedfile
 
 import (
 	"fmt"
+	"log"
 	"sync"
 	"sync/atomic"
 
@@ -11,12 +12,17 @@ import (
 
 type PoolItem map[string]int64
 
+type toInsertData struct {
+	ProductID string
+	Price     int64
+}
+
 type ShopStorage struct {
-	PendingPool   PoolItem
-	ProcessedPool PoolItem
-	mu            sync.Mutex
-	wg            sync.WaitGroup
-	count         atomic.Int32
+	PendingPool PoolItem
+	mu          sync.Mutex
+	wg          sync.WaitGroup
+	count       atomic.Int32
+	toInsertCh  chan []toInsertData
 }
 
 type Storages struct {
@@ -25,6 +31,7 @@ type Storages struct {
 
 const limitToSaving = 100 // to ENV
 
+// InitStorages Инициализация хранилищ.
 func InitStorages(application *app.App) *Storages {
 	storages := &Storages{
 		Shops: make(map[string]*ShopStorage),
@@ -32,19 +39,39 @@ func InitStorages(application *app.App) *Storages {
 
 	for _, shop := range *application.Shops {
 		storages.Shops[shop.Code] = &ShopStorage{
-			PendingPool:   make(PoolItem),
-			ProcessedPool: make(PoolItem),
+			PendingPool: make(PoolItem),
+			toInsertCh:  make(chan []toInsertData, 10),
 		}
 	}
 
 	return storages
 }
 
+// StartWorkers Запускаем по одному worker для каждого магазина.
+func (s *Storages) StartWorkers() {
+	for shopCode, shopStorage := range s.Shops {
+		shopStorage.wg.Add(1)
+
+		go func(code string, storage *ShopStorage) {
+			defer storage.wg.Done()
+
+			for insertData := range storage.toInsertCh {
+				fmt.Println(code, "received:", len(insertData))
+				storage.count.Add(int32(len(insertData)))
+
+				// @todo запись в БД.
+
+			}
+		}(shopCode, shopStorage)
+	}
+}
+
+// AddProducts Добавляем товару в PendingPool.
 func (s *Storages) AddProducts(shop string, products []models.ParsedProduct) {
 	shopStorage, shopExists := s.Shops[shop]
 
 	if !shopExists {
-		//log.Println("Not found shop in storage", shop)
+		log.Println("Not found shop in storage", shop)
 		return
 	}
 
@@ -54,24 +81,37 @@ func (s *Storages) AddProducts(shop string, products []models.ParsedProduct) {
 		shopStorage.PendingPool[product.ProductId] = product.Price
 	}
 
-	shopStorage.mu.Unlock()
+	var insertData []toInsertData
 
-	if len(shopStorage.PendingPool) < limitToSaving {
-		return
+	if len(shopStorage.PendingPool) >= limitToSaving {
+		insertData = takeBatchLocked(shopStorage)
 	}
 
-	shopStorage.wg.Add(1)
+	shopStorage.mu.Unlock()
 
-	go func() {
-		defer shopStorage.wg.Done()
-
-		fmt.Println(shop, "has >=", limitToSaving, "products")
-		s.ProcessProducts(shop)
-	}()
-
-	shopStorage.wg.Wait()
+	if len(insertData) > 0 {
+		shopStorage.toInsertCh <- insertData
+	}
 }
 
+// Забирает все товары из PendingPool.
+// Вызывается только при заблокированном mutex.
+func takeBatchLocked(shopStorage *ShopStorage) []toInsertData {
+	insertData := make([]toInsertData, 0, len(shopStorage.PendingPool))
+
+	for productId, price := range shopStorage.PendingPool {
+		insertData = append(insertData, toInsertData{
+			ProductID: productId,
+			Price:     price,
+		})
+
+		delete(shopStorage.PendingPool, productId)
+	}
+
+	return insertData
+}
+
+// ProcessProducts Принудительная отправка оставшихся товаров.
 func (s *Storages) ProcessProducts(shop string) {
 	shopStorage, exists := s.Shops[shop]
 	if !exists {
@@ -79,32 +119,29 @@ func (s *Storages) ProcessProducts(shop string) {
 	}
 
 	shopStorage.mu.Lock()
-	defer shopStorage.mu.Unlock()
+	insertData := takeBatchLocked(shopStorage)
+	shopStorage.mu.Unlock()
 
-	fmt.Println(shop, "processing", len(shopStorage.PendingPool))
-
-	for productId, price := range shopStorage.PendingPool {
-		shopStorage.ProcessedPool[productId] = price
-		delete(shopStorage.PendingPool, productId)
-		shopStorage.count.Add(1)
+	if len(insertData) == 0 {
+		return
 	}
+
+	shopStorage.toInsertCh <- insertData
 }
 
+// Done Завершение работы.
 func (s *Storages) Done() {
+	for shopCode := range s.Shops {
+		s.ProcessProducts(shopCode)
+	}
+
+	for _, shopStorage := range s.Shops {
+		close(shopStorage.toInsertCh)
+	}
+
 	for shopCode, shopStorage := range s.Shops {
-		if len(shopStorage.PendingPool) <= 0 {
-			continue
-		}
-
-		shopStorage.wg.Add(1)
-
-		go func() {
-			defer shopStorage.wg.Done()
-			s.ProcessProducts(shopCode)
-		}()
-
 		shopStorage.wg.Wait()
 
-		fmt.Println(shopCode, "has", shopStorage.count.Load())
+		fmt.Println(shopCode, "processed:", shopStorage.count.Load())
 	}
 }

@@ -34,12 +34,12 @@ func ScanFolder(ch chan models.ParsedFile) error {
 		go func() {
 			defer wg.Done()
 
-			for toRemoveFilesCh := range toRemoveFilesCh {
-				log.Printf("Remove file %s\n", toRemoveFilesCh.path)
+			for toRemoveFile := range toRemoveFilesCh {
+				//log.Printf("Remove file %s\n", toRemoveFile.path)
 
-				err = os.Remove(toRemoveFilesCh.path)
+				err = os.Remove(toRemoveFile.path)
 				if err != nil {
-					log.Printf("Error removing file %s\n", toRemoveFilesCh.path)
+					log.Printf("Error removing file %s\n", toRemoveFile.path)
 				}
 			}
 		}()
@@ -51,14 +51,14 @@ func ScanFolder(ch chan models.ParsedFile) error {
 		}
 
 		if !IsValidFileName(file.Name()) {
-			toRemoveFilesCh <- createRemoveFile(file)
+			toRemoveFilesCh <- createRemovingFile(file)
 			continue
 		}
 
 		bytes, err := os.ReadFile(filepath.Join(folderPath(), file.Name()))
 
 		if err != nil {
-			toRemoveFilesCh <- createRemoveFile(file)
+			toRemoveFilesCh <- createRemovingFile(file)
 			fmt.Printf("Error reading file %s: %s\n", file.Name(), err)
 			continue
 		}
@@ -66,12 +66,15 @@ func ScanFolder(ch chan models.ParsedFile) error {
 		var parsedFile models.ParsedFile
 
 		if err := json.Unmarshal(bytes, &parsedFile); err != nil {
-			toRemoveFilesCh <- createRemoveFile(file)
+			toRemoveFilesCh <- createRemovingFile(file)
 			fmt.Printf("Error parsing file %s: %s\n", file.Name(), err)
 			continue
 		}
 
 		ch <- parsedFile
+
+		// @todo вернуть удаление файла json
+		//toRemoveFilesCh <- createRemovingFile(file)
 	}
 
 	close(toRemoveFilesCh)
@@ -80,7 +83,7 @@ func ScanFolder(ch chan models.ParsedFile) error {
 	return nil
 }
 
-func createRemoveFile(file os.DirEntry) RemoveFile {
+func createRemovingFile(file os.DirEntry) RemoveFile {
 	return RemoveFile{
 		path: filepath.Join(folderPath(), file.Name()),
 	}
