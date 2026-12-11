@@ -7,9 +7,12 @@ import (
 	"log"
 	"os"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/Tao309/go-product-parser/app"
+	"github.com/Tao309/go-product-parser/files"
+	"github.com/Tao309/go-product-parser/models"
 	"github.com/Tao309/go-product-parser/process"
 )
 
@@ -89,6 +92,31 @@ func runProcess(ctx context.Context, application *app.App) error {
 		return err
 	}
 
-	fmt.Println("process completed")
+	parsedFileCh := make(chan models.ParsedFile)
+	var wg sync.WaitGroup
+
+	for range 4 {
+		wg.Add(1)
+
+		go func() {
+			defer wg.Done()
+
+			for parsedFile := range parsedFileCh {
+				fmt.Println("Receive ParsedFile", parsedFile)
+			}
+		}()
+	}
+
+	err = files.ScanFolder(parsedFileCh)
+	if err != nil {
+		close(parsedFileCh)
+		wg.Wait()
+		return err
+	}
+
+	close(parsedFileCh)
+	wg.Wait()
+
+	log.Println("Process completed")
 	return nil
 }
