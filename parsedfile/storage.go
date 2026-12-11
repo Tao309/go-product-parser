@@ -1,10 +1,12 @@
 package parsedfile
 
 import (
+	"errors"
 	"fmt"
 	"log"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/Tao309/go-product-parser/app"
 	"github.com/Tao309/go-product-parser/models"
@@ -19,6 +21,7 @@ type toInsertData struct {
 
 type ShopStorage struct {
 	PendingPool PoolItem
+	FailedPool  [][]toInsertData
 	mu          sync.Mutex
 	wg          sync.WaitGroup
 	count       atomic.Int32
@@ -57,13 +60,53 @@ func (s *Storages) StartWorkers() {
 
 			for insertData := range storage.toInsertCh {
 				fmt.Println(code, "received:", len(insertData))
-				storage.count.Add(int32(len(insertData)))
 
-				// @todo запись в БД.
+				err := s.processBatch(code, insertData)
+
+				if err != nil {
+					// @todo добавить обработку FailedPool и последующее сохранение в DLQ
+					storage.mu.Lock()
+					storage.FailedPool = append(storage.FailedPool, insertData)
+					storage.mu.Unlock()
+
+					fmt.Println(err)
+					continue
+				}
+
+				storage.count.Add(int32(len(insertData)))
 
 			}
 		}(shopCode, shopStorage)
 	}
+}
+
+// @todo вынести в ENV
+const maxAttempts = 3
+
+func (s *Storages) processBatch(shop string, insertData []toInsertData) error {
+	for attempt := 0; attempt <= maxAttempts; attempt++ {
+		//err := s.SaveBatch(shop, insertData)
+		err := errors.New("can not save")
+
+		if err == nil {
+			return nil
+		}
+
+		fmt.Printf(
+			"[%s] Ошибка записи, попытка %d/%d: %v\n",
+			shop, attempt, maxAttempts, err,
+		)
+
+		if attempt < maxAttempts {
+			time.Sleep(time.Duration(attempt) * time.Second)
+		}
+	}
+
+	return fmt.Errorf(
+		"не удалось сохранить пакет магазина %s после %d попыток",
+		shop, maxAttempts,
+	)
+
 }
 
 // AddProducts Добавляем товару в PendingPool.
