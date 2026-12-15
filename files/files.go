@@ -35,8 +35,6 @@ func ScanFolder(ch chan models.ParsedFile) error {
 			defer wg.Done()
 
 			for toRemoveFile := range toRemoveFilesCh {
-				//log.Printf("Remove file %s\n", toRemoveFile.path)
-
 				err = os.Remove(toRemoveFile.path)
 				if err != nil {
 					log.Printf("Error removing file %s\n", toRemoveFile.path)
@@ -73,8 +71,7 @@ func ScanFolder(ch chan models.ParsedFile) error {
 
 		ch <- parsedFile
 
-		// @todo вернуть удаление файла json
-		//toRemoveFilesCh <- createRemovingFile(file)
+		toRemoveFilesCh <- createRemovingFile(file)
 	}
 
 	close(toRemoveFilesCh)

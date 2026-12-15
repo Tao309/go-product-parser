@@ -7,6 +7,6 @@ type ParsedFile struct {
 }
 
 type ParsedProduct struct {
-	ProductId string `json:"product_id"`
-	Price     int64  `json:"price"`
+	ShopProductId string `json:"product_id"`
+	Price         int64  `json:"price"`
 }

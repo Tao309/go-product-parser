@@ -1,15 +1,18 @@
 package parsedfile
 
 import (
-	"errors"
+	"context"
 	"fmt"
 	"log"
+	"os"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/Tao309/go-product-parser/app"
 	"github.com/Tao309/go-product-parser/models"
+	"github.com/Tao309/go-product-parser/repositories"
 )
 
 type PoolItem map[string]int64
@@ -20,6 +23,7 @@ type toInsertData struct {
 }
 
 type ShopStorage struct {
+	Shop        *models.Shop
 	PendingPool PoolItem
 	FailedPool  [][]toInsertData
 	mu          sync.Mutex
@@ -29,19 +33,20 @@ type ShopStorage struct {
 }
 
 type Storages struct {
-	Shops map[string]*ShopStorage
+	Shops             map[string]*ShopStorage
+	ProductRepository *repositories.ProductRepository
 }
-
-const limitToSaving = 100 // to ENV
 
 // InitStorages Инициализация хранилищ.
 func InitStorages(application *app.App) *Storages {
 	storages := &Storages{
-		Shops: make(map[string]*ShopStorage),
+		Shops:             make(map[string]*ShopStorage, len(*application.Shops)),
+		ProductRepository: repositories.NewProductRepository(application),
 	}
 
 	for _, shop := range *application.Shops {
 		storages.Shops[shop.Code] = &ShopStorage{
+			Shop:        &shop,
 			PendingPool: make(PoolItem),
 			toInsertCh:  make(chan []toInsertData, 10),
 		}
@@ -51,17 +56,17 @@ func InitStorages(application *app.App) *Storages {
 }
 
 // StartWorkers Запускаем по одному worker для каждого магазина.
-func (s *Storages) StartWorkers() {
+func (s *Storages) StartWorkers(ctx context.Context) {
 	for shopCode, shopStorage := range s.Shops {
 		shopStorage.wg.Add(1)
 
-		go func(code string, storage *ShopStorage) {
+		go func(shopCode string, storage *ShopStorage) {
 			defer storage.wg.Done()
 
-			for insertData := range storage.toInsertCh {
-				fmt.Println(code, "received:", len(insertData))
+			shop := storage.Shop
 
-				err := s.processBatch(code, insertData)
+			for insertData := range storage.toInsertCh {
+				err := s.processBatch(ctx, shop, insertData)
 
 				if err != nil {
 					// @todo добавить обработку FailedPool и последующее сохранение в DLQ
@@ -80,33 +85,86 @@ func (s *Storages) StartWorkers() {
 	}
 }
 
-// @todo вынести в ENV
-const maxAttempts = 3
+func (s *Storages) processBatch(ctx context.Context, shop *models.Shop, insertData []toInsertData) error {
+	productItems := make([]repositories.ProductItem, len(insertData))
 
-func (s *Storages) processBatch(shop string, insertData []toInsertData) error {
-	for attempt := 0; attempt <= maxAttempts; attempt++ {
-		//err := s.SaveBatch(shop, insertData)
-		err := errors.New("can not save")
+	for i, data := range insertData {
+		productItems[i] = repositories.ProductItem{
+			ShopProductID: data.ProductID,
+			Price:         data.Price,
+		}
+	}
+
+	maxAttempts, err := strconv.Atoi(os.Getenv("SAVE_BATCH_MAX_ATTEMPTS"))
+	if err != nil {
+		return fmt.Errorf("invalid SAVE_BATCH_MAX_ATTEMPTS: %w", err)
+	}
+
+	for attempt := 1; attempt <= maxAttempts; attempt++ {
+		log.Println(shop.Code, "prepare batch", len(productItems))
+
+		shopProductIDs := make([]string, 0, len(productItems))
+		rowsCreateAffected := int64(0)
+		rowsUpdateAffected := int64(0)
+
+		for _, data := range productItems {
+			shopProductIDs = append(shopProductIDs, data.ShopProductID)
+		}
+
+		// Получаем цены по товарам
+		mapProducts, err := s.ProductRepository.MapProducts(ctx, shop, shopProductIDs)
+		if err == nil {
+			var createPool, updatePool []repositories.ProductItem
+
+			createPool, updatePool, err = s.prepareProductBatches(
+				productItems,
+				mapProducts,
+			)
+
+			if err == nil && len(createPool) > 0 {
+				rowsCreateAffected, err = s.ProductRepository.CreateProducts(repositories.ProductBatch{
+					Ctx:          ctx,
+					Shop:         shop,
+					ProductItems: &createPool,
+					MapProducts:  mapProducts,
+					NowTime:      time.Now(),
+				})
+			}
+
+			if err == nil && len(updatePool) > 0 {
+				rowsUpdateAffected, err = s.ProductRepository.UpdateProducts(repositories.ProductBatch{
+					Ctx:          ctx,
+					Shop:         shop,
+					ProductItems: &updatePool,
+					MapProducts:  mapProducts,
+					NowTime:      time.Now(),
+				})
+			}
+		}
 
 		if err == nil {
+			log.Println(shop.Code, "created:", rowsCreateAffected)
+			log.Println(shop.Code, "updated:", rowsUpdateAffected)
+
 			return nil
 		}
 
-		fmt.Printf(
+		log.Printf(
 			"[%s] Ошибка записи, попытка %d/%d: %v\n",
-			shop, attempt, maxAttempts, err,
+			shop.Code, attempt, maxAttempts, err,
 		)
 
-		if attempt < maxAttempts {
-			time.Sleep(time.Duration(attempt) * time.Second)
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Duration(attempt) * time.Second):
 		}
 	}
 
 	return fmt.Errorf(
 		"не удалось сохранить пакет магазина %s после %d попыток",
-		shop, maxAttempts,
+		shop.Code, maxAttempts,
 	)
-
 }
 
 // AddProducts Добавляем товару в PendingPool.
@@ -121,12 +179,18 @@ func (s *Storages) AddProducts(shop string, products []models.ParsedProduct) {
 	shopStorage.mu.Lock()
 
 	for _, product := range products {
-		shopStorage.PendingPool[product.ProductId] = product.Price
+		shopStorage.PendingPool[product.ShopProductId] = product.Price
 	}
 
 	var insertData []toInsertData
 
-	if len(shopStorage.PendingPool) >= limitToSaving {
+	limitSavingBatch, err := strconv.Atoi(os.Getenv("LIMIT_SAVING_BATCH"))
+	if err != nil {
+		log.Printf("invalid LIMIT_SAVING_BATCH: %w\n", err)
+		return
+	}
+
+	if len(shopStorage.PendingPool) >= limitSavingBatch {
 		insertData = takeBatchLocked(shopStorage)
 	}
 
@@ -135,23 +199,6 @@ func (s *Storages) AddProducts(shop string, products []models.ParsedProduct) {
 	if len(insertData) > 0 {
 		shopStorage.toInsertCh <- insertData
 	}
-}
-
-// Забирает все товары из PendingPool.
-// Вызывается только при заблокированном mutex.
-func takeBatchLocked(shopStorage *ShopStorage) []toInsertData {
-	insertData := make([]toInsertData, 0, len(shopStorage.PendingPool))
-
-	for productId, price := range shopStorage.PendingPool {
-		insertData = append(insertData, toInsertData{
-			ProductID: productId,
-			Price:     price,
-		})
-
-		delete(shopStorage.PendingPool, productId)
-	}
-
-	return insertData
 }
 
 // ProcessProducts Принудительная отправка оставшихся товаров.
@@ -185,6 +232,50 @@ func (s *Storages) Done() {
 	for shopCode, shopStorage := range s.Shops {
 		shopStorage.wg.Wait()
 
-		fmt.Println(shopCode, "processed:", shopStorage.count.Load())
+		log.Println(shopCode, "processed:", shopStorage.count.Load())
 	}
+}
+
+// prepareProductBatches подготовка товаров для репозитория
+func (s *Storages) prepareProductBatches(
+	productItems []repositories.ProductItem,
+	mapProducts repositories.MapProduct,
+) ([]repositories.ProductItem, []repositories.ProductItem, error) {
+	createPool := make([]repositories.ProductItem, 0, len(productItems))
+	updatePool := make([]repositories.ProductItem, 0, len(productItems))
+
+	for _, productItem := range productItems {
+		mapProduct, ok := mapProducts[productItem.ShopProductID]
+
+		if !ok {
+			createPool = append(createPool, productItem)
+			continue
+		}
+
+		// Текущая цена уже ниже, пропускаем обновление
+		if mapProduct.GetMinPrice() <= productItem.Price {
+			continue
+		}
+
+		updatePool = append(updatePool, productItem)
+	}
+
+	return createPool, updatePool, nil
+}
+
+// Забирает все товары из PendingPool.
+// Вызывается только при заблокированном mutex.
+func takeBatchLocked(shopStorage *ShopStorage) []toInsertData {
+	insertData := make([]toInsertData, 0, len(shopStorage.PendingPool))
+
+	for productId, price := range shopStorage.PendingPool {
+		insertData = append(insertData, toInsertData{
+			ProductID: productId,
+			Price:     price,
+		})
+
+		delete(shopStorage.PendingPool, productId)
+	}
+
+	return insertData
 }

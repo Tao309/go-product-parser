@@ -14,6 +14,7 @@ import (
 	"github.com/Tao309/go-product-parser/files"
 	"github.com/Tao309/go-product-parser/models"
 	"github.com/Tao309/go-product-parser/parsedfile"
+	"github.com/Tao309/go-product-parser/process"
 )
 
 const (
@@ -64,36 +65,36 @@ func Start(ctx context.Context, application *app.App) error {
 }
 
 func runProcess(ctx context.Context, application *app.App) error {
-	//processService := process.NewService(ctx, application.DB)
+	processService := process.NewService(ctx, application.DB)
 
-	//exists, err := processService.IsPendingOrProcessing()
-	//
-	//if err != nil {
-	//	return err
-	//}
+	exists, err := processService.IsPendingOrProcessing()
 
-	//if exists == true {
-	//	return errors.New("process is already processing")
-	//}
+	if err != nil {
+		return err
+	}
 
-	//err := processService.StartProcessing()
-	//defer func() {
-	//	if err = processService.Complete(); err != nil {
-	//		log.Println("Error while process completing:", err)
-	//
-	//		err = processService.Fail(err.Error())
-	//		if err != nil {
-	//			log.Println("Error while process fail:", err)
-	//		}
-	//	}
-	//}()
-	//
-	//if err != nil {
-	//	return err
-	//}
+	if exists == true {
+		return errors.New("process is already processing")
+	}
+
+	err = processService.StartProcessing()
+	defer func() {
+		if err = processService.Complete(); err != nil {
+			log.Println("Error while process completing:", err)
+
+			err = processService.Fail(err.Error())
+			if err != nil {
+				log.Println("Error while process fail:", err)
+			}
+		}
+	}()
+
+	if err != nil {
+		return err
+	}
 
 	storages := parsedfile.InitStorages(application)
-	storages.StartWorkers()
+	storages.StartWorkers(ctx)
 	defer storages.Done()
 
 	parsedFileCh := make(chan models.ParsedFile)
@@ -111,7 +112,7 @@ func runProcess(ctx context.Context, application *app.App) error {
 		}()
 	}
 
-	err := files.ScanFolder(parsedFileCh)
+	err = files.ScanFolder(parsedFileCh)
 	if err != nil {
 		close(parsedFileCh)
 		wg.Wait()
