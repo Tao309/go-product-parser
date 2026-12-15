@@ -31,7 +31,7 @@ func run() int {
 	}
 	defer application.DB.Close()
 
-	if err := scheduler.Start(ctx, application); err != nil {
+	if err = scheduler.Start(ctx, application); err != nil {
 		if errors.Is(err, context.Canceled) {
 			log.Println("Application stopped gracefully")
 			return exitCodeSuccess

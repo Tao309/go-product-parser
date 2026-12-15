@@ -1,4 +1,4 @@
-﻿package scheduler
+package scheduler
 
 import (
 	"context"
@@ -32,6 +32,7 @@ func Start(ctx context.Context, application *app.App) error {
 				return err
 			}
 			log.Println("Run Process failed:", err)
+			return err
 		}
 
 	case modeContinuous:

@@ -35,8 +35,7 @@ func ScanFolder(ch chan models.ParsedFile) error {
 			defer wg.Done()
 
 			for toRemoveFile := range toRemoveFilesCh {
-				err = os.Remove(toRemoveFile.path)
-				if err != nil {
+				if err := os.Remove(toRemoveFile.path); err != nil {
 					log.Printf("Error removing file %s\n", toRemoveFile.path)
 				}
 			}
@@ -95,5 +94,5 @@ func IsValidFileName(filename string) bool {
 }
 
 func folderPath() string {
-	return os.Getenv("PATH")
+	return os.Getenv("FOLDER_PATH")
 }

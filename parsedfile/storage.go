@@ -186,7 +186,8 @@ func (s *Storages) AddProducts(shop string, products []models.ParsedProduct) {
 
 	limitSavingBatch, err := strconv.Atoi(os.Getenv("LIMIT_SAVING_BATCH"))
 	if err != nil {
-		log.Printf("invalid LIMIT_SAVING_BATCH: %w\n", err)
+		shopStorage.mu.Unlock()
+		log.Printf("invalid LIMIT_SAVING_BATCH: %v\n", err)
 		return
 	}
 
