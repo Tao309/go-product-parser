@@ -81,16 +81,19 @@ func runProcess(ctx context.Context, application *app.App) error {
 
 	storages := parsedfile.InitStorages(application)
 	storages.StartWorkers(ctx)
-	defer storages.Done()
 
 	err = processService.StartProcessing()
-
 	defer func() {
 		jsonData := map[string]any{}
-
 		for _, shopStorage := range storages.Shops {
-			jsonData[shopStorage.Shop.Code] = shopStorage.Count.Load()
+			jsonData[shopStorage.Shop.Code] = map[string]any{
+				"processed_count": shopStorage.ProcessedCount.Load(),
+				"created_count":   shopStorage.CreatedCount.Load(),
+				"updated_count":   shopStorage.UpdatedCount.Load(),
+			}
 		}
+
+		fmt.Println("jsonData", jsonData)
 
 		jsonBytes, jsonErr := json.Marshal(jsonData)
 		if jsonErr != nil {
@@ -107,6 +110,8 @@ func runProcess(ctx context.Context, application *app.App) error {
 			}
 		}
 	}()
+
+	defer storages.Done()
 
 	if err != nil {
 		return err

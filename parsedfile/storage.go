@@ -23,13 +23,15 @@ type toInsertData struct {
 }
 
 type ShopStorage struct {
-	Shop        *models.Shop
-	PendingPool PoolItem
-	FailedPool  [][]toInsertData
-	mu          sync.Mutex
-	wg          sync.WaitGroup
-	Count       atomic.Int32
-	toInsertCh  chan []toInsertData
+	Shop           *models.Shop
+	PendingPool    PoolItem
+	FailedPool     [][]toInsertData
+	mu             sync.Mutex
+	wg             sync.WaitGroup
+	ProcessedCount atomic.Int32
+	UpdatedCount   atomic.Int32
+	CreatedCount   atomic.Int32
+	toInsertCh     chan []toInsertData
 }
 
 type Storages struct {
@@ -63,10 +65,8 @@ func (s *Storages) StartWorkers(ctx context.Context) {
 		go func(shopCode string, storage *ShopStorage) {
 			defer storage.wg.Done()
 
-			shop := storage.Shop
-
 			for insertData := range storage.toInsertCh {
-				err := s.processBatch(ctx, shop, insertData)
+				err := s.processBatch(ctx, storage, insertData)
 
 				if err != nil {
 					// @todo добавить обработку FailedPool и последующее сохранение в DLQ
@@ -78,14 +78,13 @@ func (s *Storages) StartWorkers(ctx context.Context) {
 					continue
 				}
 
-				storage.Count.Add(int32(len(insertData)))
-
+				storage.ProcessedCount.Add(int32(len(insertData)))
 			}
 		}(shopCode, shopStorage)
 	}
 }
 
-func (s *Storages) processBatch(ctx context.Context, shop *models.Shop, insertData []toInsertData) error {
+func (s *Storages) processBatch(ctx context.Context, storage *ShopStorage, insertData []toInsertData) error {
 	productItems := make([]repositories.ProductItem, len(insertData))
 
 	for i, data := range insertData {
@@ -101,7 +100,7 @@ func (s *Storages) processBatch(ctx context.Context, shop *models.Shop, insertDa
 	}
 
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
-		log.Println(shop.Code, "prepare batch", len(productItems))
+		log.Println(storage.Shop.Code, "prepare batch", len(productItems))
 
 		shopProductIDs := make([]string, 0, len(productItems))
 		rowsCreateAffected := int64(0)
@@ -112,7 +111,7 @@ func (s *Storages) processBatch(ctx context.Context, shop *models.Shop, insertDa
 		}
 
 		// Получаем цены по товарам
-		mapProducts, err := s.ProductRepository.MapProducts(ctx, shop, shopProductIDs)
+		mapProducts, err := s.ProductRepository.MapProducts(ctx, storage.Shop, shopProductIDs)
 		if err == nil {
 			var createPool, updatePool []repositories.ProductItem
 
@@ -124,7 +123,7 @@ func (s *Storages) processBatch(ctx context.Context, shop *models.Shop, insertDa
 			if err == nil && len(createPool) > 0 {
 				rowsCreateAffected, err = s.ProductRepository.CreateProducts(repositories.ProductBatch{
 					Ctx:          ctx,
-					Shop:         shop,
+					Shop:         storage.Shop,
 					ProductItems: &createPool,
 					MapProducts:  mapProducts,
 					NowTime:      time.Now(),
@@ -134,7 +133,7 @@ func (s *Storages) processBatch(ctx context.Context, shop *models.Shop, insertDa
 			if err == nil && len(updatePool) > 0 {
 				rowsUpdateAffected, err = s.ProductRepository.UpdateProducts(repositories.ProductBatch{
 					Ctx:          ctx,
-					Shop:         shop,
+					Shop:         storage.Shop,
 					ProductItems: &updatePool,
 					MapProducts:  mapProducts,
 					NowTime:      time.Now(),
@@ -143,15 +142,18 @@ func (s *Storages) processBatch(ctx context.Context, shop *models.Shop, insertDa
 		}
 
 		if err == nil {
-			log.Println(shop.Code, "created:", rowsCreateAffected)
-			log.Println(shop.Code, "updated:", rowsUpdateAffected)
+			log.Println(storage.Shop.Code, "created:", rowsCreateAffected)
+			log.Println(storage.Shop.Code, "updated:", rowsUpdateAffected)
+
+			storage.UpdatedCount.Add(int32(rowsUpdateAffected))
+			storage.CreatedCount.Add(int32(rowsCreateAffected))
 
 			return nil
 		}
 
 		log.Printf(
 			"[%s] Ошибка записи, попытка %d/%d: %v\n",
-			shop.Code, attempt, maxAttempts, err,
+			storage.Shop.Code, attempt, maxAttempts, err,
 		)
 
 		select {
@@ -163,7 +165,7 @@ func (s *Storages) processBatch(ctx context.Context, shop *models.Shop, insertDa
 
 	return fmt.Errorf(
 		"не удалось сохранить пакет магазина %s после %d попыток",
-		shop.Code, maxAttempts,
+		storage.Shop.Code, maxAttempts,
 	)
 }
 
@@ -233,10 +235,10 @@ func (s *Storages) Done() {
 	for shopCode, shopStorage := range s.Shops {
 		shopStorage.wg.Wait()
 
-		count := shopStorage.Count.Load()
+		count := shopStorage.ProcessedCount.Load()
 
 		if count > 0 {
-			log.Println(shopCode, "processed:", shopStorage.Count.Load())
+			log.Println(shopCode, "processed:", shopStorage.ProcessedCount.Load())
 		}
 	}
 }
