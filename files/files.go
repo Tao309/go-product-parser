@@ -25,6 +25,10 @@ func ScanFolder(ch chan models.ParsedFile) error {
 		return err
 	}
 
+	if len(files) == 0 {
+		return nil
+	}
+
 	toRemoveFilesCh := make(chan RemoveFile)
 	var wg sync.WaitGroup
 

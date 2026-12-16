@@ -28,7 +28,7 @@ type ShopStorage struct {
 	FailedPool  [][]toInsertData
 	mu          sync.Mutex
 	wg          sync.WaitGroup
-	count       atomic.Int32
+	Count       atomic.Int32
 	toInsertCh  chan []toInsertData
 }
 
@@ -78,7 +78,7 @@ func (s *Storages) StartWorkers(ctx context.Context) {
 					continue
 				}
 
-				storage.count.Add(int32(len(insertData)))
+				storage.Count.Add(int32(len(insertData)))
 
 			}
 		}(shopCode, shopStorage)
@@ -233,7 +233,11 @@ func (s *Storages) Done() {
 	for shopCode, shopStorage := range s.Shops {
 		shopStorage.wg.Wait()
 
-		log.Println(shopCode, "processed:", shopStorage.count.Load())
+		count := shopStorage.Count.Load()
+
+		if count > 0 {
+			log.Println(shopCode, "processed:", shopStorage.Count.Load())
+		}
 	}
 }
 

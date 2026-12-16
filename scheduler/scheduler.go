@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -68,7 +69,7 @@ func Start(ctx context.Context, application *app.App) error {
 func runProcess(ctx context.Context, application *app.App) error {
 	processService := process.NewService(ctx, application.DB)
 
-	exists, err := processService.IsPendingOrProcessing()
+	exists, err := processService.IsProcessing()
 
 	if err != nil {
 		return err
@@ -78,9 +79,26 @@ func runProcess(ctx context.Context, application *app.App) error {
 		return errors.New("process is already processing")
 	}
 
+	storages := parsedfile.InitStorages(application)
+	storages.StartWorkers(ctx)
+	defer storages.Done()
+
 	err = processService.StartProcessing()
+
 	defer func() {
-		if err = processService.Complete(); err != nil {
+		jsonData := map[string]any{}
+
+		for _, shopStorage := range storages.Shops {
+			jsonData[shopStorage.Shop.Code] = shopStorage.Count.Load()
+		}
+
+		jsonBytes, jsonErr := json.Marshal(jsonData)
+		if jsonErr != nil {
+			log.Println("Error while json result:", jsonErr)
+			return
+		}
+
+		if err = processService.Complete(string(jsonBytes)); err != nil {
 			log.Println("Error while process completing:", err)
 
 			err = processService.Fail(err.Error())
@@ -93,10 +111,6 @@ func runProcess(ctx context.Context, application *app.App) error {
 	if err != nil {
 		return err
 	}
-
-	storages := parsedfile.InitStorages(application)
-	storages.StartWorkers(ctx)
-	defer storages.Done()
 
 	parsedFileCh := make(chan models.ParsedFile)
 	var wg sync.WaitGroup

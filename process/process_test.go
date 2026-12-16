@@ -31,7 +31,7 @@ func TestIsPendingOrProcessing(t *testing.T) {
 		WithArgs(operationName, StatusPending, StatusProcessing).
 		WillReturnRows(rows)
 
-	got, err := service.IsPendingOrProcessing()
+	got, err := service.IsProcessing()
 	if err != nil {
 		t.Fatalf("IsPendingOrProcessing() error = %v", err)
 	}
@@ -50,7 +50,7 @@ func TestIsPendingOrProcessingFalse(t *testing.T) {
 	mock.ExpectQuery(regexp.QuoteMeta("SELECT EXISTS(")).
 		WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(false))
 
-	got, err := service.IsPendingOrProcessing()
+	got, err := service.IsProcessing()
 	if err != nil {
 		t.Fatalf("IsPendingOrProcessing() error = %v", err)
 	}
@@ -65,7 +65,7 @@ func TestIsPendingOrProcessingError(t *testing.T) {
 	service, mock := newService(t)
 	mock.ExpectQuery(regexp.QuoteMeta("SELECT EXISTS(")).WillReturnError(context.Canceled)
 
-	got, err := service.IsPendingOrProcessing()
+	got, err := service.IsProcessing()
 	if err == nil {
 		t.Fatal("IsPendingOrProcessing() error = nil, want error")
 	}

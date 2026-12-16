@@ -21,7 +21,7 @@ const (
 	SELECT EXISTS(
         SELECT 1
         FROM ` + tableName + `
-        WHERE operation = ? AND (status = ? OR status = ?)
+        WHERE operation = ? AND status = ?
     )
 	`
 	queryStartProcessing = `
@@ -30,8 +30,8 @@ const (
 	`
 	queryComplete = `
 	UPDATE	` + tableName + `
-	SET status = :status, updated_at = :now
-	WHERE operation = :operation
+	SET status = :status, updated_at = :now, comment = :comment
+	WHERE operation = :operation  AND status = :status_processing
 	`
 
 	queryFailed = `
@@ -53,10 +53,10 @@ func NewService(ctx context.Context, db *sqlx.DB) *Service {
 	}
 }
 
-func (s *Service) IsPendingOrProcessing() (bool, error) {
+func (s *Service) IsProcessing() (bool, error) {
 	var exists bool
 
-	err := s.db.GetContext(s.ctx, &exists, queryIsPending, operationName, StatusPending, StatusProcessing)
+	err := s.db.GetContext(s.ctx, &exists, queryIsPending, operationName, StatusProcessing)
 	if err != nil {
 		return false, err
 	}
@@ -79,14 +79,22 @@ func (s *Service) StartProcessing() error {
 	return nil
 }
 
-func (s *Service) Complete() error {
+func (s *Service) Complete(comment string) error {
+	var commentValue any
+
+	if comment != "" {
+		commentValue = comment
+	}
+
 	result, err := s.db.NamedExecContext(
 		s.ctx,
 		queryComplete,
 		map[string]any{
-			"status":    StatusCompleted,
-			"operation": operationName,
-			"now":       time.Now(),
+			"status_processing": StatusProcessing,
+			"status":            StatusCompleted,
+			"operation":         operationName,
+			"now":               time.Now(),
+			"comment":           commentValue,
 		},
 	)
 

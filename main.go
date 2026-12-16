@@ -41,6 +41,6 @@ func run() int {
 		return exitCodeError
 	}
 
-	log.Println("Application success closed")
+	log.Println("Application completed")
 	return exitCodeSuccess
 }
