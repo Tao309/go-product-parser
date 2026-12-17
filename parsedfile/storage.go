@@ -135,7 +135,7 @@ func (s *Storages) processBatch(ctx context.Context, storage *ShopStorage, inser
 				}
 
 				if rowsCreateAffected > 0 {
-					log.Println(storage.Shop.Code, "created", rowsCreateAffected)
+					log.Println(storage.Shop.Code, "|", "created", rowsCreateAffected)
 					storage.CreatedCount.Add(int32(rowsCreateAffected))
 				}
 			}
@@ -154,7 +154,7 @@ func (s *Storages) processBatch(ctx context.Context, storage *ShopStorage, inser
 				}
 
 				if rowsUpdateAffected > 0 {
-					log.Println(storage.Shop.Code, "updated:", rowsUpdateAffected)
+					log.Println(storage.Shop.Code, "|", "updated:", rowsUpdateAffected)
 					storage.UpdatedCount.Add(int32(rowsUpdateAffected))
 				}
 			}

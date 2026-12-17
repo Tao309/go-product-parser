@@ -73,7 +73,7 @@ func runProcess(ctx context.Context, application *app.App) error {
 	}
 
 	if !filesExists {
-		fmt.Println("Folder are empty")
+		log.Println("Folder are empty")
 		return nil
 	}
 
