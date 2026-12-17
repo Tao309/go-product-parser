@@ -80,20 +80,24 @@ func runProcess(ctx context.Context, application *app.App) error {
 	processService := process.NewService(ctx, application.DB)
 
 	processExists, err := processService.IsProcessing()
-
 	if err != nil {
 		return err
 	}
 
-	if processExists == true {
+	if processExists {
 		return errors.New("process is already processing")
+	}
+
+	if err = processService.StartProcessing(); err != nil {
+		return err
 	}
 
 	storages := parsedfile.InitStorages(application)
 	storages.StartWorkers(ctx)
 
-	err = processService.StartProcessing()
 	defer func() {
+		storages.Done()
+
 		jsonData := map[string]any{}
 		for _, shopStorage := range storages.Shops {
 			counts := map[string]any{}
@@ -123,27 +127,21 @@ func runProcess(ctx context.Context, application *app.App) error {
 			jsonBytes, jsonErr := json.Marshal(jsonData)
 			if jsonErr != nil {
 				log.Println("Error while json result:", jsonErr)
+				_ = processService.Fail(jsonErr.Error())
 				return
 			}
 
 			completeMessage = string(jsonBytes)
 		}
 
-		if err = processService.Complete(completeMessage); err != nil {
-			log.Println("Error while process completing:", err)
+		if completeErr := processService.Complete(completeMessage); completeErr != nil {
+			log.Println("Error while process completing:", completeErr)
 
-			err = processService.Fail(err.Error())
-			if err != nil {
-				log.Println("Error while process fail:", err)
+			if failErr := processService.Fail(completeErr.Error()); failErr != nil {
+				log.Println("Error while process fail:", failErr)
 			}
 		}
 	}()
-
-	defer storages.Done()
-
-	if err != nil {
-		return err
-	}
 
 	parsedFileCh := make(chan models.ParsedFile)
 	var wg sync.WaitGroup

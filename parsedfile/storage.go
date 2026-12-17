@@ -110,9 +110,9 @@ func (s *Storages) processBatch(ctx context.Context, storage *ShopStorage, inser
 
 		mapProducts, mpErr := s.ProductRepository.MapProducts(ctx, storage.Shop, shopProductIDs)
 		if mpErr == nil {
-			var createPool, updatePool []repositories.ProductItem
+			var createProductsPool, updateProductsPool []repositories.ProductItem
 
-			createPool, updatePool, batchErr := s.prepareProductBatches(
+			createProductsPool, updateProductsPool, batchErr := s.prepareProductBatches(
 				productItems,
 				mapProducts,
 			)
@@ -121,11 +121,11 @@ func (s *Storages) processBatch(ctx context.Context, storage *ShopStorage, inser
 				return batchErr
 			}
 
-			if batchErr == nil && len(createPool) > 0 {
+			if len(createProductsPool) > 0 {
 				rowsCreateAffected, cpErr := s.ProductRepository.CreateProducts(repositories.ProductBatch{
 					Ctx:          ctx,
 					Shop:         storage.Shop,
-					ProductItems: &createPool,
+					ProductItems: createProductsPool,
 					MapProducts:  mapProducts,
 					NowTime:      time.Now(),
 				})
@@ -140,11 +140,11 @@ func (s *Storages) processBatch(ctx context.Context, storage *ShopStorage, inser
 				}
 			}
 
-			if batchErr == nil && len(updatePool) > 0 {
+			if len(updateProductsPool) > 0 {
 				rowsUpdateAffected, upErr := s.ProductRepository.UpdateProducts(repositories.ProductBatch{
 					Ctx:          ctx,
 					Shop:         storage.Shop,
-					ProductItems: &updatePool,
+					ProductItems: updateProductsPool,
 					MapProducts:  mapProducts,
 					NowTime:      time.Now(),
 				})
