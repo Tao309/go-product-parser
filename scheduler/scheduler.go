@@ -67,15 +67,25 @@ func Start(ctx context.Context, application *app.App) error {
 }
 
 func runProcess(ctx context.Context, application *app.App) error {
+	filesExists, err := files.CheckFilesIsExists()
+	if err != nil {
+		return err
+	}
+
+	if !filesExists {
+		fmt.Println("Folder are empty")
+		return nil
+	}
+
 	processService := process.NewService(ctx, application.DB)
 
-	exists, err := processService.IsProcessing()
+	processExists, err := processService.IsProcessing()
 
 	if err != nil {
 		return err
 	}
 
-	if exists == true {
+	if processExists == true {
 		return errors.New("process is already processing")
 	}
 
@@ -86,22 +96,40 @@ func runProcess(ctx context.Context, application *app.App) error {
 	defer func() {
 		jsonData := map[string]any{}
 		for _, shopStorage := range storages.Shops {
-			jsonData[shopStorage.Shop.Code] = map[string]any{
-				"processed_count": shopStorage.ProcessedCount.Load(),
-				"created_count":   shopStorage.CreatedCount.Load(),
-				"updated_count":   shopStorage.UpdatedCount.Load(),
+			counts := map[string]any{}
+
+			if shopStorage.ProcessedCount.Load() > 0 {
+				counts["processed"] = shopStorage.ProcessedCount.Load()
 			}
+
+			if shopStorage.CreatedCount.Load() > 0 {
+				counts["created"] = shopStorage.CreatedCount.Load()
+			}
+
+			if shopStorage.UpdatedCount.Load() > 0 {
+				counts["updated"] = shopStorage.UpdatedCount.Load()
+			}
+
+			if len(counts) == 0 {
+				continue
+			}
+
+			jsonData[shopStorage.Shop.Code] = counts
 		}
 
-		fmt.Println("jsonData", jsonData)
+		completeMessage := "Completed"
 
-		jsonBytes, jsonErr := json.Marshal(jsonData)
-		if jsonErr != nil {
-			log.Println("Error while json result:", jsonErr)
-			return
+		if len(jsonData) > 0 {
+			jsonBytes, jsonErr := json.Marshal(jsonData)
+			if jsonErr != nil {
+				log.Println("Error while json result:", jsonErr)
+				return
+			}
+
+			completeMessage = string(jsonBytes)
 		}
 
-		if err = processService.Complete(string(jsonBytes)); err != nil {
+		if err = processService.Complete(completeMessage); err != nil {
 			log.Println("Error while process completing:", err)
 
 			err = processService.Fail(err.Error())

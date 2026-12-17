@@ -100,60 +100,71 @@ func (s *Storages) processBatch(ctx context.Context, storage *ShopStorage, inser
 	}
 
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
-		log.Println(storage.Shop.Code, "prepare batch", len(productItems))
+		log.Println(storage.Shop.Code, "|", "found", len(productItems))
 
 		shopProductIDs := make([]string, 0, len(productItems))
-		rowsCreateAffected := int64(0)
-		rowsUpdateAffected := int64(0)
 
 		for _, data := range productItems {
 			shopProductIDs = append(shopProductIDs, data.ShopProductID)
 		}
 
-		// Получаем цены по товарам
-		mapProducts, err := s.ProductRepository.MapProducts(ctx, storage.Shop, shopProductIDs)
-		if err == nil {
+		mapProducts, mpErr := s.ProductRepository.MapProducts(ctx, storage.Shop, shopProductIDs)
+		if mpErr == nil {
 			var createPool, updatePool []repositories.ProductItem
 
-			createPool, updatePool, err = s.prepareProductBatches(
+			createPool, updatePool, batchErr := s.prepareProductBatches(
 				productItems,
 				mapProducts,
 			)
 
-			if err == nil && len(createPool) > 0 {
-				rowsCreateAffected, err = s.ProductRepository.CreateProducts(repositories.ProductBatch{
+			if batchErr != nil {
+				return batchErr
+			}
+
+			if batchErr == nil && len(createPool) > 0 {
+				rowsCreateAffected, cpErr := s.ProductRepository.CreateProducts(repositories.ProductBatch{
 					Ctx:          ctx,
 					Shop:         storage.Shop,
 					ProductItems: &createPool,
 					MapProducts:  mapProducts,
 					NowTime:      time.Now(),
 				})
+
+				if cpErr != nil {
+					return cpErr
+				}
+
+				if rowsCreateAffected > 0 {
+					log.Println(storage.Shop.Code, "created", rowsCreateAffected)
+					storage.CreatedCount.Add(int32(rowsCreateAffected))
+				}
 			}
 
-			if err == nil && len(updatePool) > 0 {
-				rowsUpdateAffected, err = s.ProductRepository.UpdateProducts(repositories.ProductBatch{
+			if batchErr == nil && len(updatePool) > 0 {
+				rowsUpdateAffected, upErr := s.ProductRepository.UpdateProducts(repositories.ProductBatch{
 					Ctx:          ctx,
 					Shop:         storage.Shop,
 					ProductItems: &updatePool,
 					MapProducts:  mapProducts,
 					NowTime:      time.Now(),
 				})
+
+				if upErr != nil {
+					return upErr
+				}
+
+				if rowsUpdateAffected > 0 {
+					log.Println(storage.Shop.Code, "updated:", rowsUpdateAffected)
+					storage.UpdatedCount.Add(int32(rowsUpdateAffected))
+				}
 			}
-		}
-
-		if err == nil {
-			log.Println(storage.Shop.Code, "created:", rowsCreateAffected)
-			log.Println(storage.Shop.Code, "updated:", rowsUpdateAffected)
-
-			storage.UpdatedCount.Add(int32(rowsUpdateAffected))
-			storage.CreatedCount.Add(int32(rowsCreateAffected))
 
 			return nil
 		}
 
 		log.Printf(
 			"[%s] Ошибка записи, попытка %d/%d: %v\n",
-			storage.Shop.Code, attempt, maxAttempts, err,
+			storage.Shop.Code, attempt, maxAttempts, mpErr,
 		)
 
 		select {
@@ -238,7 +249,7 @@ func (s *Storages) Done() {
 		count := shopStorage.ProcessedCount.Load()
 
 		if count > 0 {
-			log.Println(shopCode, "processed:", shopStorage.ProcessedCount.Load())
+			log.Println(shopCode, "|", "processed", shopStorage.ProcessedCount.Load())
 		}
 	}
 }

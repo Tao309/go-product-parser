@@ -83,6 +83,30 @@ func ScanFolder(ch chan models.ParsedFile) error {
 	return nil
 }
 
+func CheckFilesIsExists() (bool, error) {
+	files, err := os.ReadDir(folderPath())
+
+	if err != nil {
+		return false, err
+	}
+
+	if len(files) == 0 {
+		return false, nil
+	}
+
+	for _, file := range files {
+		if file.IsDir() {
+			continue
+		}
+
+		if IsValidFileName(file.Name()) {
+			return true, nil
+		}
+	}
+
+	return false, nil
+}
+
 func createRemovingFile(file os.DirEntry) RemoveFile {
 	return RemoveFile{
 		path: filepath.Join(folderPath(), file.Name()),
