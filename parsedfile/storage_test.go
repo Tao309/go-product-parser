@@ -3,7 +3,6 @@ package parsedfile
 import (
 	"context"
 	"os"
-	"strings"
 	"testing"
 	"time"
 
@@ -160,42 +159,39 @@ func TestProcessBatchRetries(t *testing.T) {
 
 	db := sqlx.NewDb(rawDB, "sqlmock")
 	shop := &models.Shop{Id: 1, Code: "shop-a"}
-	store := &Storages{
-		Shops:             make(map[string]*ShopStorage),
-		ProductRepository: &repositories.ProductRepository{DB: db},
+	storage := &ShopStorage{Shop: shop, PendingPool: make(PoolItem), toInsertCh: make(chan []toInsertData, 1)}
+	storeRef := &Storages{
+		Shops:             map[string]*ShopStorage{shop.Code: storage},
+		ProductRepository: &repositories.ProductRepository{DB: db, User: &models.User{Id: 5}},
 	}
 	batch := []toInsertData{{ProductID: "p1", Price: 10}}
 
+	// Attempt 1: map products fails.
 	mock.ExpectQuery("SELECT id, shop_product_id, min_price").
 		WithArgs(shop.Id, "p1").
 		WillReturnError(os.ErrPermission)
+
+	// Attempt 2: map products succeeds, product is new -> create + prices.
 	mock.ExpectQuery("SELECT id, shop_product_id, min_price").
 		WithArgs(shop.Id, "p1").
-		WillReturnRows(sqlmock.NewRows([]string{"id", "shop_product_id", "min_price"}).AddRow(1, "p1", nil))
-
-	// ProductRepository.CreateProducts starts a transaction, then runs the
-	// insert using the DB handle and commits the transaction.
+		WillReturnRows(sqlmock.NewRows([]string{"id", "shop_product_id", "min_price"}))
 	mock.ExpectBegin()
 	mock.ExpectExec("INSERT INTO products").
-		WithArgs("p1", shop.Id, int64(0), int64(10), sqlmock.AnyArg()).
+		WithArgs("p1", shop.Id, int64(5), int64(10), sqlmock.AnyArg()).
 		WillReturnResult(sqlmock.NewResult(1, 1))
 	mock.ExpectQuery("SELECT id, shop_product_id, min_price").
 		WithArgs(shop.Id, "p1").
-		WillReturnRows(sqlmock.NewRows([]string{"id", "shop_product_id", "min_price"}).AddRow(1, "p1", nil))
+		WillReturnRows(sqlmock.NewRows([]string{"id", "shop_product_id", "min_price"}).AddRow(1, "p1", 10))
 	mock.ExpectExec("INSERT INTO product_prices").
-		WithArgs(1, int64(0), int64(10), sqlmock.AnyArg()).
+		WithArgs(1, int64(5), int64(10), sqlmock.AnyArg()).
 		WillReturnResult(sqlmock.NewResult(1, 1))
 	mock.ExpectCommit()
 
-	if err := store.processBatch(context.Background(), shop, batch); err != nil {
+	if err := storeRef.processBatch(context.Background(), storage, batch); err != nil {
 		t.Fatalf("processBatch() error = %v", err)
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
-		// sqlmock may leave the Begin expectation unmatched because
-		// CreateProducts uses r.DB instead of the transaction handle.
-		if unmatched := err.Error(); !strings.Contains(unmatched, "ExpectedBegin") {
-			t.Fatalf("unmet expectations: %v", err)
-		}
+		t.Fatalf("unmet expectations: %v", err)
 	}
 }
 
@@ -203,7 +199,8 @@ func TestProcessBatchInvalidAttempts(t *testing.T) {
 	t.Setenv("SAVE_BATCH_MAX_ATTEMPTS", "invalid")
 
 	store := &Storages{}
-	if err := store.processBatch(context.Background(), &models.Shop{}, nil); err == nil {
+	storage := &ShopStorage{Shop: &models.Shop{Code: "shop-a"}}
+	if err := store.processBatch(context.Background(), storage, nil); err == nil {
 		t.Fatal("processBatch() error = nil, want error")
 	}
 }

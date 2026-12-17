@@ -4,7 +4,6 @@ import (
 	"context"
 	"regexp"
 	"testing"
-	"time"
 
 	sqlmock "github.com/DATA-DOG/go-sqlmock"
 	"github.com/jmoiron/sqlx"
@@ -22,28 +21,28 @@ func newService(t *testing.T) (*Service, sqlmock.Sqlmock) {
 	return NewService(context.Background(), sqlx.NewDb(rawDB, "sqlmock")), mock
 }
 
-func TestIsPendingOrProcessing(t *testing.T) {
+func TestIsProcessing(t *testing.T) {
 	t.Parallel()
 
 	service, mock := newService(t)
 	rows := sqlmock.NewRows([]string{"exists"}).AddRow(true)
 	mock.ExpectQuery(regexp.QuoteMeta("SELECT EXISTS(")).
-		WithArgs(operationName, StatusPending, StatusProcessing).
+		WithArgs(operationName, StatusProcessing).
 		WillReturnRows(rows)
 
 	got, err := service.IsProcessing()
 	if err != nil {
-		t.Fatalf("IsPendingOrProcessing() error = %v", err)
+		t.Fatalf("IsProcessing() error = %v", err)
 	}
 	if !got {
-		t.Fatal("IsPendingOrProcessing() = false, want true")
+		t.Fatal("IsProcessing() = false, want true")
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatalf("unmet expectations: %v", err)
 	}
 }
 
-func TestIsPendingOrProcessingFalse(t *testing.T) {
+func TestIsProcessingFalse(t *testing.T) {
 	t.Parallel()
 
 	service, mock := newService(t)
@@ -52,14 +51,14 @@ func TestIsPendingOrProcessingFalse(t *testing.T) {
 
 	got, err := service.IsProcessing()
 	if err != nil {
-		t.Fatalf("IsPendingOrProcessing() error = %v", err)
+		t.Fatalf("IsProcessing() error = %v", err)
 	}
 	if got {
-		t.Fatal("IsPendingOrProcessing() = true, want false")
+		t.Fatal("IsProcessing() = true, want false")
 	}
 }
 
-func TestIsPendingOrProcessingError(t *testing.T) {
+func TestIsProcessingError(t *testing.T) {
 	t.Parallel()
 
 	service, mock := newService(t)
@@ -67,10 +66,10 @@ func TestIsPendingOrProcessingError(t *testing.T) {
 
 	got, err := service.IsProcessing()
 	if err == nil {
-		t.Fatal("IsPendingOrProcessing() error = nil, want error")
+		t.Fatal("IsProcessing() error = nil, want error")
 	}
 	if got {
-		t.Fatal("IsPendingOrProcessing() = true, want false on error")
+		t.Fatal("IsProcessing() = true, want false on error")
 	}
 }
 
@@ -106,10 +105,26 @@ func TestComplete(t *testing.T) {
 
 	service, mock := newService(t)
 	mock.ExpectExec(regexp.QuoteMeta("UPDATE")).
-		WithArgs(StatusCompleted, sqlmock.AnyArg(), operationName).
+		WithArgs(StatusCompleted, sqlmock.AnyArg(), nil, operationName, StatusProcessing).
 		WillReturnResult(sqlmock.NewResult(0, 1))
 
-	if err := service.Complete(); err != nil {
+	if err := service.Complete(""); err != nil {
+		t.Fatalf("Complete() error = %v", err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatalf("unmet expectations: %v", err)
+	}
+}
+
+func TestCompleteWithComment(t *testing.T) {
+	t.Parallel()
+
+	service, mock := newService(t)
+	mock.ExpectExec(regexp.QuoteMeta("UPDATE")).
+		WithArgs(StatusCompleted, sqlmock.AnyArg(), "done", operationName, StatusProcessing).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+
+	if err := service.Complete("done"); err != nil {
 		t.Fatalf("Complete() error = %v", err)
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
@@ -123,7 +138,7 @@ func TestCompleteError(t *testing.T) {
 	service, mock := newService(t)
 	mock.ExpectExec(regexp.QuoteMeta("UPDATE")).WillReturnError(context.Canceled)
 
-	if err := service.Complete(); err == nil {
+	if err := service.Complete(""); err == nil {
 		t.Fatal("Complete() error = nil, want error")
 	}
 }
@@ -168,5 +183,4 @@ func TestNewServiceStoresContextAndDB(t *testing.T) {
 	if service.db != nil {
 		t.Fatal("NewService() did not store nil DB")
 	}
-	_ = time.Now()
 }

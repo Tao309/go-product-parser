@@ -3,6 +3,8 @@ package scheduler
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"regexp"
 	"testing"
 
@@ -41,8 +43,29 @@ func TestStartContinuousNonNumericInterval(t *testing.T) {
 	}
 }
 
+func TestRunProcessEmptyFolder(t *testing.T) {
+	t.Setenv("FOLDER_PATH", t.TempDir())
+
+	if err := runProcess(context.Background(), &app.App{}); err != nil {
+		t.Fatalf("runProcess() error = %v", err)
+	}
+}
+
+func TestRunProcessFolderCheckError(t *testing.T) {
+	t.Setenv("FOLDER_PATH", filepath.Join(t.TempDir(), "missing"))
+
+	if err := runProcess(context.Background(), &app.App{}); err == nil {
+		t.Fatal("runProcess() error = nil, want error")
+	}
+}
+
 func TestStartOnceCanceledContext(t *testing.T) {
 	t.Setenv("SCHEDULER_MODE", modeOnce)
+	dir := t.TempDir()
+	t.Setenv("FOLDER_PATH", dir)
+	if err := os.WriteFile(filepath.Join(dir, "2026-12-17-10-00-00-001-shop-1.json"), []byte(`{}`), 0o600); err != nil {
+		t.Fatalf("os.WriteFile() error = %v", err)
+	}
 
 	rawDB, _, err := sqlmock.New()
 	if err != nil {
@@ -60,6 +83,12 @@ func TestStartOnceCanceledContext(t *testing.T) {
 }
 
 func TestRunProcessAlreadyRunning(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("FOLDER_PATH", dir)
+	if err := os.WriteFile(filepath.Join(dir, "2026-12-17-10-00-00-001-shop-1.json"), []byte(`{}`), 0o600); err != nil {
+		t.Fatalf("os.WriteFile() error = %v", err)
+	}
+
 	rawDB, mock, err := sqlmock.New()
 	if err != nil {
 		t.Fatalf("sqlmock.New() error = %v", err)
@@ -79,6 +108,12 @@ func TestRunProcessAlreadyRunning(t *testing.T) {
 }
 
 func TestRunProcessCheckError(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("FOLDER_PATH", dir)
+	if err := os.WriteFile(filepath.Join(dir, "2026-12-17-10-00-00-001-shop-1.json"), []byte(`{}`), 0o600); err != nil {
+		t.Fatalf("os.WriteFile() error = %v", err)
+	}
+
 	rawDB, mock, err := sqlmock.New()
 	if err != nil {
 		t.Fatalf("sqlmock.New() error = %v", err)
@@ -95,6 +130,11 @@ func TestRunProcessCheckError(t *testing.T) {
 
 func TestRunProcessStartProcessingError(t *testing.T) {
 	t.Setenv("SCHEDULER_MODE", modeOnce)
+	dir := t.TempDir()
+	t.Setenv("FOLDER_PATH", dir)
+	if err := os.WriteFile(filepath.Join(dir, "2026-12-17-10-00-00-001-shop-1.json"), []byte(`{}`), 0o600); err != nil {
+		t.Fatalf("os.WriteFile() error = %v", err)
+	}
 
 	rawDB, mock, err := sqlmock.New()
 	if err != nil {
@@ -106,21 +146,24 @@ func TestRunProcessStartProcessingError(t *testing.T) {
 		WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(false))
 	mock.ExpectExec(regexp.QuoteMeta("INSERT INTO")).
 		WillReturnError(errors.New("insert failed"))
-	mock.ExpectExec(regexp.QuoteMeta("UPDATE")).
-		WillReturnResult(sqlmock.NewResult(0, 1))
-	mock.ExpectExec(regexp.QuoteMeta("UPDATE")).
-		WillReturnResult(sqlmock.NewResult(0, 1))
 
 	err = Start(context.Background(), &app.App{DB: sqlx.NewDb(rawDB, "sqlmock")})
 	if err == nil {
 		t.Fatal("Start() error = nil, want error")
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatalf("unmet expectations: %v", err)
 	}
 }
 
 func TestRunProcessSuccess(t *testing.T) {
 	t.Setenv("SCHEDULER_MODE", modeOnce)
 	t.Setenv("SAVE_BATCH_MAX_ATTEMPTS", "1")
-	t.Setenv("FOLDER_PATH", t.TempDir())
+	dir := t.TempDir()
+	t.Setenv("FOLDER_PATH", dir)
+	if err := os.WriteFile(filepath.Join(dir, "2026-12-17-10-00-00-001-shop-1.json"), []byte(`{"shop":"shop-a","user_id":1,"products":[]}`), 0o600); err != nil {
+		t.Fatalf("os.WriteFile() error = %v", err)
+	}
 
 	rawDB, mock, err := sqlmock.New()
 	if err != nil {
@@ -134,7 +177,7 @@ func TestRunProcessSuccess(t *testing.T) {
 		WithArgs("process_parsed_products", "processing", sqlmock.AnyArg()).
 		WillReturnResult(sqlmock.NewResult(1, 1))
 	mock.ExpectExec(regexp.QuoteMeta("UPDATE")).
-		WithArgs("completed", sqlmock.AnyArg(), "process_parsed_products").
+		WithArgs("completed", sqlmock.AnyArg(), "Completed", "process_parsed_products", "processing").
 		WillReturnResult(sqlmock.NewResult(0, 1))
 
 	shops := []models.Shop{{Id: 1, Code: "shop-a"}}
