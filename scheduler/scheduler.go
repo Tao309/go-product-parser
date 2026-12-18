@@ -6,8 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"os"
-	"strconv"
 	"sync"
 	"time"
 
@@ -24,7 +22,10 @@ const (
 )
 
 func Start(ctx context.Context, application *app.App) error {
-	mode := os.Getenv("SCHEDULER_MODE")
+	mode, schedulerModeErr := application.Config.SchedulerMode()
+	if schedulerModeErr != nil {
+		return schedulerModeErr
+	}
 
 	switch mode {
 	case modeOnce:
@@ -37,9 +38,9 @@ func Start(ctx context.Context, application *app.App) error {
 		}
 
 	case modeContinuous:
-		interval, err := strconv.Atoi(os.Getenv("SCHEDULER_INTERVAL"))
-		if err != nil || interval <= 0 {
-			return fmt.Errorf("invalid SCHEDULER_INTERVAL")
+		interval, intervalErr := application.Config.SchedulerInterval()
+		if intervalErr != nil || interval <= 0 {
+			return intervalErr
 		}
 
 		ticker := time.NewTicker(time.Duration(interval) * time.Minute)

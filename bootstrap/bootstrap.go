@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/Tao309/go-product-parser/app"
+	"github.com/Tao309/go-product-parser/config"
 	"github.com/Tao309/go-product-parser/db"
 	"github.com/Tao309/go-product-parser/repositories"
 )
@@ -36,8 +37,9 @@ func Initialize(ctx context.Context) (*app.App, error) {
 	// < user
 
 	return &app.App{
-		DB:    database,
-		Shops: &shops,
-		User:  user,
+		DB:     database,
+		Shops:  &shops,
+		User:   user,
+		Config: config.New(),
 	}, nil
 }
